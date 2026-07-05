@@ -1,0 +1,637 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>입학설명회 일정 관리 시스템</title>
+
+    <!-- Tailwind CSS (스타일링) -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- React & ReactDOM -->
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    
+    <!-- Babel (브라우저에서 JSX 컴파일) -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+    <style>
+        /* 웹폰트 적용 (Pretendard) */
+        @import url("https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css");
+        body { font-family: "Pretendard", sans-serif; }
+
+        /* 보고서 인쇄용 스타일 (프린트 시 버튼 숨김, 여백 조정 등) */
+        @media print {
+            body { background-color: white; margin: 0; padding: 0; }
+            #root { padding: 0; background-color: transparent; min-height: auto; }
+            .no-print { display: none !important; }
+            .print-container { box-shadow: none !important; max-width: 100% !important; margin: 0 !important; border: none !important; border-radius: 0 !important; padding: 0 !important; }
+            .print-border-black { border-color: #000 !important; }
+            .print-text-black { color: #000 !important; }
+            .print-bg-gray { background-color: #f3f4f6 !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+            @page { size: A4 portrait; margin: 20mm; }
+        }
+    </style>
+</head>
+<body class="bg-slate-100 min-h-screen">
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect } = React;
+
+        // 초기 빈 양식 데이터 구조
+        const initialFormState = {
+            id: null,
+            title: '',
+            date: '',
+            location: '',
+            startTime: '',
+            endTime: '',
+            expectedAttendees: '',
+            actualAttendees: '',
+            timetable: [
+                { id: 1, time: '13:30~14:00', content: '참석자 등록 및 안내 자료 배포', speaker: '진행 요원', note: '방명록, 안내 책자 세팅' },
+                { id: 2, time: '14:00~14:30', content: '학교 소개 및 비전 안내', speaker: '', note: 'PPT 준비' }
+            ],
+            staff: [
+                { id: 1, name: '', contact: '', time: '13:00~17:00', role: '안내 및 접수', note: '' }
+            ],
+            checklist: {
+                before: [
+                    { id: 1, text: '설명회 안내 및 홍보 (홈페이지, 문자 발송)', checked: false },
+                    { id: 2, text: '안내 책자(브로슈어) 및 인쇄물 준비', checked: false }
+                ],
+                during: [
+                    { id: 3, text: '행사장 내부 세팅 및 기기 점검', checked: false },
+                    { id: 4, text: '접수대 세팅 (방명록, 네임택)', checked: false }
+                ],
+                after: [
+                    { id: 5, text: '행사장 정리 및 설문조사 결과 분석', checked: false }
+                ]
+            },
+            memo: ''
+        };
+
+        function App() {
+            const [view, setView] = useState('calendar'); // 'calendar', 'form', 'report'
+            const [currentDate, setCurrentDate] = useState(new Date());
+            const [events, setEvents] = useState([]);
+            const [formData, setFormData] = useState(initialFormState);
+
+            // 로컬 스토리지에서 데이터 불러오기 (데이터 유지)
+            useEffect(() => {
+                const savedEvents = localStorage.getItem('admissionEvents');
+                if (savedEvents) {
+                    try {
+                        setEvents(JSON.parse(savedEvents));
+                    } catch (e) {
+                        console.error('Failed to parse saved events');
+                    }
+                }
+            }, []);
+
+            // 이벤트가 변경될 때마다 로컬 스토리지에 자동 저장
+            useEffect(() => {
+                localStorage.setItem('admissionEvents', JSON.stringify(events));
+            }, [events]);
+
+            // 캘린더 날짜 계산 유틸리티
+            const getDaysInMonth = (year, month) => new Date(year, month + 1, 0).getDate();
+            const getFirstDayOfMonth = (year, month) => new Date(year, month, 1).getDay();
+
+            // 분 단위 시간 계산
+            const calculateMinutes = (timeStr) => {
+                if (!timeStr) return 0;
+                const parts = timeStr.split('~');
+                if (parts.length < 2) return 0;
+                const start = parts[0].trim();
+                const end = parts[1].trim();
+                if (!start || !end) return 0;
+                const [sh, sm] = start.split(':').map(Number);
+                const [eh, em] = end.split(':').map(Number);
+                if (isNaN(sh) || isNaN(sm) || isNaN(eh) || isNaN(em)) return 0;
+                let diff = (eh * 60 + em) - (sh * 60 + sm);
+                return diff >= 0 ? diff : diff + 24 * 60;
+            };
+
+            const handleSave = () => {
+                if (!formData.title || !formData.date) {
+                    alert('행사명과 날짜는 필수 입력 항목입니다.');
+                    return;
+                }
+                
+                let updatedEvents;
+                if (formData.id) {
+                    // 기존 일정 수정
+                    updatedEvents = events.map(ev => ev.id === formData.id ? formData : ev);
+                } else {
+                    // 새 일정 추가
+                    updatedEvents = [...events, { ...formData, id: Date.now().toString() }];
+                }
+                setEvents(updatedEvents);
+                setView('calendar');
+            };
+
+            const handleDelete = (id) => {
+                if(window.confirm('정말로 이 일정을 삭제하시겠습니까?')) {
+                    setEvents(events.filter(ev => ev.id !== id));
+                    setView('calendar');
+                }
+            };
+
+            // 배열 데이터 핸들링 (타임테이블, 진행요원)
+            const handleArrayChange = (type, index, field, value) => {
+                const newArray = [...formData[type]];
+                newArray[index] = { ...newArray[index], [field]: value };
+                setFormData({ ...formData, [type]: newArray });
+            };
+
+            const addArrayItem = (type, defaultObj) => {
+                setFormData({ ...formData, [type]: [...formData[type], { id: Date.now(), ...defaultObj }] });
+            };
+
+            const removeArrayItem = (type, index) => {
+                const newArray = [...formData[type]];
+                newArray.splice(index, 1);
+                setFormData({ ...formData, [type]: newArray });
+            };
+
+            // 체크리스트 핸들링
+            const handleChecklistChange = (phase, index, field, value) => {
+                const newPhaseArray = [...formData.checklist[phase]];
+                newPhaseArray[index] = { ...newPhaseArray[index], [field]: value };
+                setFormData({ ...formData, checklist: { ...formData.checklist, [phase]: newPhaseArray } });
+            };
+
+            const addChecklistItem = (phase) => {
+                const newPhaseArray = [...formData.checklist[phase], { id: Date.now(), text: '', checked: false }];
+                setFormData({ ...formData, checklist: { ...formData.checklist, [phase]: newPhaseArray } });
+            };
+
+            const removeChecklistItem = (phase, index) => {
+                const newPhaseArray = [...formData.checklist[phase]];
+                newPhaseArray.splice(index, 1);
+                setFormData({ ...formData, checklist: { ...formData.checklist, [phase]: newPhaseArray } });
+            };
+
+            const generateTextReport = (data) => {
+                let report = `=======================================\n`;
+                report += `       입학설명회 일정 및 결과 보고서\n`;
+                report += `=======================================\n\n`;
+                report += `[기본 정보]\n`;
+                report += `- 행사명: ${data.title}\n`;
+                report += `- 일자: ${data.date} (${data.startTime} ~ ${data.endTime})\n`;
+                report += `- 장소: ${data.location}\n`;
+                report += `- 예상 참석: ${data.expectedAttendees}명 / 실제 참석: ${data.actualAttendees}명\n\n`;
+                
+                report += `[상세 일정 (Time Table)]\n`;
+                data.timetable.forEach(t => {
+                    report += `- ${t.time} | ${t.content} | 담당: ${t.speaker} | 비고: ${t.note}\n`;
+                });
+                report += `\n`;
+
+                report += `[진행 요원 관리]\n`;
+                data.staff.forEach(s => {
+                    const mins = calculateMinutes(s.time);
+                    report += `- ${s.name} (${s.contact}) | ${s.time} (${mins > 0 ? mins+'분' : '-'}) | 역할: ${s.role} | 메모: ${s.note}\n`;
+                });
+                report += `\n`;
+
+                report += `[체크리스트 상태]\n`;
+                report += `* 행사 전\n`;
+                data.checklist.before.forEach(c => report += `  [${c.checked ? 'X' : ' '}] ${c.text}\n`);
+                report += `* 행사 당일\n`;
+                data.checklist.during.forEach(c => report += `  [${c.checked ? 'X' : ' '}] ${c.text}\n`);
+                report += `* 행사 후\n`;
+                data.checklist.after.forEach(c => report += `  [${c.checked ? 'X' : ' '}] ${c.text}\n`);
+                report += `\n`;
+
+                report += `[종합 의견 및 메모]\n`;
+                report += `${data.memo || '작성된 메모가 없습니다.'}\n`;
+
+                return report;
+            };
+
+            const downloadTextReport = (data, filename) => {
+                const text = generateTextReport(data);
+                const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+                const url = URL.createObjectURL(blob);
+                const link = document.createElement('a');
+                link.href = url;
+                link.download = filename;
+                document.body.appendChild(link);
+                link.click();
+                document.body.removeChild(link);
+                URL.revokeObjectURL(url);
+            };
+
+            const renderCalendar = () => {
+                const year = currentDate.getFullYear();
+                const month = currentDate.getMonth();
+                const daysInMonth = getDaysInMonth(year, month);
+                const firstDay = getFirstDayOfMonth(year, month);
+
+                const days = [];
+                for (let i = 0; i < firstDay; i++) days.push(<div key={`empty-${i}`} className="h-24 bg-slate-50 border border-slate-100 rounded-lg"></div>);
+                
+                for (let d = 1; d <= daysInMonth; d++) {
+                    const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+                    const dayEvents = events.filter(e => e.date === dateStr);
+                    
+                    days.push(
+                        <div key={d} 
+                             className="h-28 border border-slate-200 rounded-lg p-2 bg-white hover:border-indigo-400 hover:shadow-md transition-all flex flex-col group cursor-pointer"
+                             onClick={() => {
+                                setFormData({ ...initialFormState, date: dateStr, id: null, title: '' });
+                                setView('form');
+                             }}>
+                            <div className="flex justify-between items-center mb-1">
+                                <span className={`text-sm font-semibold ${new Date().toDateString() === new Date(year, month, d).toDateString() ? 'bg-indigo-600 text-white rounded-full w-6 h-6 flex items-center justify-center' : 'text-slate-700'}`}>{d}</span>
+                                <span className="text-xs text-slate-400 opacity-0 group-hover:opacity-100 transition-opacity">추가 +</span>
+                            </div>
+                            <div className="flex-1 overflow-y-auto space-y-1 mt-1">
+                                {dayEvents.map(ev => (
+                                    <div key={ev.id} 
+                                         onClick={(e) => { e.stopPropagation(); setFormData(ev); setView('report'); }}
+                                         className="text-xs p-1.5 bg-indigo-50 text-indigo-700 rounded truncate cursor-pointer hover:bg-indigo-100 font-medium shadow-sm border border-indigo-100">
+                                        {ev.startTime && <span className="mr-1 opacity-75">{ev.startTime}</span>}
+                                        {ev.title}
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+                    );
+                }
+
+                return (
+                    <div className="p-4 md:p-8">
+                        <div className="max-w-6xl mx-auto bg-white rounded-2xl shadow-xl overflow-hidden print-container">
+                            <div className="p-6 border-b border-slate-200 flex flex-col md:flex-row justify-between items-center gap-4 bg-slate-50">
+                                <div className="flex items-center gap-4">
+                                    <button onClick={() => setCurrentDate(new Date(year, month - 1, 1))} className="p-2 hover:bg-slate-200 rounded-full transition-colors">◀️</button>
+                                    <h2 className="text-2xl font-bold text-slate-800 tracking-tight">{year}년 {month + 1}월</h2>
+                                    <button onClick={() => setCurrentDate(new Date(year, month + 1, 1))} className="p-2 hover:bg-slate-200 rounded-full transition-colors">▶️</button>
+                                </div>
+                                <div className="flex gap-2">
+                                    <button onClick={() => downloadTextReport(initialFormState, '입학설명회_빈양식.txt')} className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium rounded-lg text-sm transition-colors border border-slate-300 flex items-center gap-2 shadow-sm">
+                                        ⬇️ 빈 양식 다운로드
+                                    </button>
+                                    <button onClick={() => { setFormData(initialFormState); setView('form'); }} className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-medium rounded-lg text-sm transition-colors flex items-center gap-2 shadow-md hover:shadow-lg">
+                                        ➕ 새 일정 추가
+                                    </button>
+                                </div>
+                            </div>
+                            <div className="p-6">
+                                <div className="grid grid-cols-7 gap-3 mb-3">
+                                    {['일', '월', '화', '수', '목', '금', '토'].map(day => (
+                                        <div key={day} className={`text-center text-sm font-bold ${day==='일' ? 'text-red-500' : day==='토' ? 'text-blue-500' : 'text-slate-500'}`}>{day}</div>
+                                    ))}
+                                </div>
+                                <div className="grid grid-cols-7 gap-3">
+                                    {days}
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                );
+            };
+
+            const renderForm = () => {
+                return (
+                    <div className="p-4 md:p-8 max-w-5xl mx-auto">
+                        <div className="bg-white rounded-2xl shadow-xl overflow-hidden print-container">
+                            <div className="px-6 py-4 bg-slate-800 text-white flex justify-between items-center sticky top-0 z-10">
+                                <div className="flex items-center gap-3">
+                                    <button onClick={() => setView('calendar')} className="hover:bg-slate-700 p-1.5 rounded transition-colors">⬅️ 뒤로</button>
+                                    <h2 className="text-xl font-bold">{formData.id ? '일정 수정' : '새 일정 등록'}</h2>
+                                </div>
+                                <button onClick={handleSave} className="px-5 py-2 bg-indigo-500 hover:bg-indigo-400 text-white font-bold rounded-lg transition-colors shadow-lg">💾 저장하기</button>
+                            </div>
+                            
+                            <div className="p-6 md:p-8 space-y-10">
+                                {/* 기본 정보 섹션 */}
+                                <section>
+                                    <h3 className="text-lg font-bold text-slate-800 mb-4 border-b-2 border-slate-200 pb-2">기본 정보</h3>
+                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                                        <div className="md:col-span-2">
+                                            <label className="block text-sm font-bold text-slate-700 mb-1.5">행사명 <span className="text-red-500">*</span></label>
+                                            <input type="text" value={formData.title} onChange={e => setFormData({...formData, title: e.target.value})} onDoubleClick={e => e.target.select()} className="w-full p-3 border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none transition-all shadow-sm" placeholder="예: 2027학년도 신입생 입학설명회" />
+                                        </div>
+                                        <div>
+                                            <label className="block text-sm font-bold text-slate-700 mb-1.5">날짜 <span className="text-red-500">*</span></label>
+                                            <input type="date" value={formData.date} onChange={e => setFormData({...formData, date: e.target.value})} className="w-full p-3 border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-500 outline-none shadow-sm" />
+                                        </div>
+                                        <div>
+                                            <label className="block text-sm font-bold text-slate-700 mb-1.5">장소</label>
+                                            <input type="text" value={formData.location} onChange={e => setFormData({...formData, location: e.target.value})} onDoubleClick={e => e.target.select()} className="w-full p-3 border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-500 outline-none shadow-sm" placeholder="예: 본교 대강당" />
+                                        </div>
+                                        <div>
+                                            <label className="block text-sm font-bold text-slate-700 mb-1.5">시작 시간</label>
+                                            <input type="time" value={formData.startTime} onChange={e => setFormData({...formData, startTime: e.target.value})} className="w-full p-3 border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-500 outline-none shadow-sm" />
+                                        </div>
+                                        <div>
+                                            <label className="block text-sm font-bold text-slate-700 mb-1.5">종료 시간</label>
+                                            <input type="time" value={formData.endTime} onChange={e => setFormData({...formData, endTime: e.target.value})} className="w-full p-3 border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-500 outline-none shadow-sm" />
+                                        </div>
+                                        <div>
+                                            <label className="block text-sm font-bold text-slate-700 mb-1.5">예상 참석 인원</label>
+                                            <div className="relative">
+                                                <input type="number" value={formData.expectedAttendees} onChange={e => setFormData({...formData, expectedAttendees: e.target.value})} onDoubleClick={e => e.target.select()} className="w-full p-3 border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-500 outline-none shadow-sm pr-8" placeholder="0" />
+                                                <span className="absolute right-3 top-3.5 text-slate-500">명</span>
+                                            </div>
+                                        </div>
+                                        <div>
+                                            <label className="block text-sm font-bold text-slate-700 mb-1.5">실제 참석 인원</label>
+                                            <div className="relative">
+                                                <input type="number" value={formData.actualAttendees} onChange={e => setFormData({...formData, actualAttendees: e.target.value})} onDoubleClick={e => e.target.select()} className="w-full p-3 border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-500 outline-none shadow-sm pr-8 bg-blue-50 focus:bg-white" placeholder="0" />
+                                                <span className="absolute right-3 top-3.5 text-slate-500">명</span>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </section>
+
+                                {/* 타임테이블 섹션 */}
+                                <section>
+                                    <div className="flex justify-between items-end mb-4 border-b-2 border-slate-200 pb-2">
+                                        <h3 className="text-lg font-bold text-slate-800">상세 일정 (Time Table)</h3>
+                                        <button onClick={() => addArrayItem('timetable', { time: '', content: '', speaker: '', note: '' })} className="text-indigo-600 text-sm hover:underline font-bold px-2 py-1 bg-indigo-50 rounded">➕ 항목 추가</button>
+                                    </div>
+                                    <div className="space-y-3">
+                                        {formData.timetable.map((item, index) => (
+                                            <div key={item.id} className="flex flex-col md:flex-row gap-2 items-start md:items-center bg-slate-50 p-3 rounded-xl border border-slate-200 shadow-sm hover:border-indigo-300 transition-colors">
+                                                <input type="text" value={item.time} onChange={e => handleArrayChange('timetable', index, 'time', e.target.value)} onDoubleClick={e => e.target.select()} placeholder="시간 (예: 14:00~14:30)" className="p-2.5 border border-slate-300 rounded-lg w-full md:w-36 text-sm outline-none focus:ring-1 focus:ring-indigo-500" />
+                                                <input type="text" value={item.content} onChange={e => handleArrayChange('timetable', index, 'content', e.target.value)} onDoubleClick={e => e.target.select()} placeholder="프로그램 내용" className="p-2.5 border border-slate-300 rounded-lg w-full flex-1 text-sm outline-none focus:ring-1 focus:ring-indigo-500" />
+                                                <input type="text" value={item.speaker} onChange={e => handleArrayChange('timetable', index, 'speaker', e.target.value)} onDoubleClick={e => e.target.select()} placeholder="담당/연사" className="p-2.5 border border-slate-300 rounded-lg w-full md:w-32 text-sm outline-none focus:ring-1 focus:ring-indigo-500" />
+                                                <input type="text" value={item.note} onChange={e => handleArrayChange('timetable', index, 'note', e.target.value)} onDoubleClick={e => e.target.select()} placeholder="비고" className="p-2.5 border border-slate-300 rounded-lg w-full md:w-48 text-sm outline-none focus:ring-1 focus:ring-indigo-500" />
+                                                <button onClick={() => removeArrayItem('timetable', index)} className="text-red-400 hover:text-red-600 p-2 hover:bg-red-50 rounded-lg transition-colors" title="삭제">✕</button>
+                                            </div>
+                                        ))}
+                                    </div>
+                                </section>
+
+                                {/* 진행 요원 섹션 */}
+                                <section>
+                                    <div className="flex justify-between items-end mb-4 border-b-2 border-slate-200 pb-2">
+                                        <h3 className="text-lg font-bold text-slate-800">진행 요원 관리</h3>
+                                        <div className="flex gap-2 items-center">
+                                            <button onClick={() => {
+                                                const sorted = [...formData.staff].sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+                                                setFormData({...formData, staff: sorted});
+                                            }} className="text-slate-600 text-xs px-2.5 py-1.5 bg-white shadow-sm hover:bg-slate-100 rounded-lg font-medium border border-slate-300 transition-colors">이름순 정렬</button>
+                                            <button onClick={() => {
+                                                const sorted = [...formData.staff].sort((a, b) => {
+                                                    const diff = calculateMinutes(b.time) - calculateMinutes(a.time);
+                                                    return diff === 0 ? (a.name || '').localeCompare(b.name || '') : diff;
+                                                });
+                                                setFormData({...formData, staff: sorted});
+                                            }} className="text-slate-600 text-xs px-2.5 py-1.5 bg-white shadow-sm hover:bg-slate-100 rounded-lg font-medium border border-slate-300 transition-colors">근무시간순 정렬</button>
+                                            <button onClick={() => addArrayItem('staff', { name: '', contact: '', time: '', role: '', note: '' })} className="text-indigo-600 text-sm hover:underline font-bold px-2 py-1 bg-indigo-50 rounded ml-2">➕ 요원 추가</button>
+                                        </div>
+                                    </div>
+                                    <div className="space-y-3">
+                                        {formData.staff.map((item, index) => {
+                                            const timeParts = (item.time || '').split('~');
+                                            const startPart = (timeParts[0] || '').trim();
+                                            const endPart = (timeParts.length > 1 ? timeParts[1] : '').trim();
+                                            const minutes = calculateMinutes(item.time);
+                                            
+                                            return (
+                                                <div key={item.id} className="flex flex-col xl:flex-row gap-2 items-start xl:items-center bg-slate-50 p-3 rounded-xl border border-slate-200 shadow-sm hover:border-indigo-300 transition-colors">
+                                                    <input type="text" value={item.name} onChange={e => handleArrayChange('staff', index, 'name', e.target.value)} onDoubleClick={e => e.target.select()} placeholder="이름" className="p-2.5 border border-slate-300 rounded-lg w-full xl:w-24 text-sm outline-none focus:ring-1 focus:ring-indigo-500 font-medium" />
+                                                    <input type="text" value={item.contact} onChange={e => handleArrayChange('staff', index, 'contact', e.target.value)} onDoubleClick={e => e.target.select()} placeholder="연락처" className="p-2.5 border border-slate-300 rounded-lg w-full xl:w-36 text-sm outline-none focus:ring-1 focus:ring-indigo-500" />
+                                                    
+                                                    {/* 시간 입력 컴포넌트 */}
+                                                    <div className="flex items-center gap-1 w-full xl:w-auto bg-white p-1.5 rounded-lg border border-slate-300 focus-within:border-indigo-500 focus-within:ring-1 focus-within:ring-indigo-500">
+                                                        <input type="time" value={startPart} onChange={e => handleArrayChange('staff', index, 'time', `${e.target.value}~${endPart}`)} className="p-1 border-none outline-none text-sm w-28 bg-transparent" />
+                                                        <span className="text-slate-400 font-bold">-</span>
+                                                        <input type="time" value={endPart} onChange={e => handleArrayChange('staff', index, 'time', `${startPart}~${e.target.value}`)} className="p-1 border-none outline-none text-sm w-28 bg-transparent" />
+                                                    </div>
+                                                    
+                                                    {/* 분 단위 뱃지 */}
+                                                    <div className="w-16 shrink-0 text-center">
+                                                        {minutes > 0 ? <span className="text-xs font-bold text-indigo-700 bg-indigo-100 px-2 py-1 rounded-md shadow-sm border border-indigo-200 block">{minutes}분</span> : <span className="text-xs text-slate-400">-</span>}
+                                                    </div>
+
+                                                    <input type="text" value={item.role} onChange={e => handleArrayChange('staff', index, 'role', e.target.value)} onDoubleClick={e => e.target.select()} placeholder="담당 역할" className="p-2.5 border border-slate-300 rounded-lg w-full flex-1 text-sm outline-none focus:ring-1 focus:ring-indigo-500" />
+                                                    <input type="text" value={item.note} onChange={e => handleArrayChange('staff', index, 'note', e.target.value)} onDoubleClick={e => e.target.select()} placeholder="수행내역/메모" className="p-2.5 border border-slate-300 rounded-lg w-full xl:w-48 text-sm outline-none focus:ring-1 focus:ring-indigo-500 bg-yellow-50 focus:bg-white" />
+                                                    <button onClick={() => removeArrayItem('staff', index)} className="text-red-400 hover:text-red-600 p-2 hover:bg-red-50 rounded-lg transition-colors" title="삭제">✕</button>
+                                                </div>
+                                            )
+                                        })}
+                                    </div>
+                                </section>
+
+                                {/* 체크리스트 섹션 */}
+                                <section>
+                                    <h3 className="text-lg font-bold text-slate-800 mb-4 border-b-2 border-slate-200 pb-2">체크리스트</h3>
+                                    <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                                        {['before', 'during', 'after'].map((phase) => (
+                                            <div key={phase} className="bg-slate-50 rounded-xl p-4 border border-slate-200 shadow-sm">
+                                                <div className="flex justify-between items-center mb-3 pb-2 border-b border-slate-200">
+                                                    <h4 className="font-bold text-indigo-800 flex items-center gap-2">
+                                                        {phase === 'before' ? '📅 행사 전' : phase === 'during' ? '🏃 행사 당일' : '📝 행사 후'}
+                                                    </h4>
+                                                    <button onClick={() => addChecklistItem(phase)} className="text-indigo-600 text-xs hover:underline font-bold px-2 py-1 bg-indigo-100 rounded">➕ 추가</button>
+                                                </div>
+                                                <div className="space-y-2">
+                                                    {formData.checklist[phase].map((item, index) => (
+                                                        <div key={item.id} className="flex gap-2 items-start group">
+                                                            <input type="checkbox" checked={item.checked} onChange={e => handleChecklistChange(phase, index, 'checked', e.target.checked)} className="mt-1 w-4 h-4 text-indigo-600 rounded cursor-pointer" />
+                                                            <input type="text" value={item.text} onChange={e => handleChecklistChange(phase, index, 'text', e.target.value)} onDoubleClick={e => e.target.select()} className={`flex-1 p-1.5 bg-transparent border-b border-transparent focus:border-indigo-300 outline-none text-sm transition-colors ${item.checked ? 'text-slate-400 line-through' : 'text-slate-700'}`} placeholder="할 일 입력" />
+                                                            <button onClick={() => removeChecklistItem(phase, index)} className="text-slate-300 hover:text-red-500 px-1 opacity-0 group-hover:opacity-100 transition-opacity">✕</button>
+                                                        </div>
+                                                    ))}
+                                                </div>
+                                            </div>
+                                        ))}
+                                    </div>
+                                </section>
+
+                                {/* 메모 섹션 */}
+                                <section>
+                                    <h3 className="text-lg font-bold text-slate-800 mb-4 border-b-2 border-slate-200 pb-2">종합 의견 및 메모</h3>
+                                    <textarea value={formData.memo} onChange={e => setFormData({...formData, memo: e.target.value})} onDoubleClick={e => e.target.select()} rows={4} className="w-full p-4 border border-slate-300 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none shadow-sm bg-yellow-50/50" placeholder="행사 결과에 대한 종합 피드백, 특이사항, 다음 행사를 위한 개선점 등을 자유롭게 기록하세요."></textarea>
+                                </section>
+                            </div>
+                        </div>
+                    </div>
+                );
+            };
+
+            const renderReport = () => {
+                return (
+                    <div className="p-4 md:p-8 max-w-4xl mx-auto">
+                        {/* 상단 컨트롤 바 (인쇄 시 숨김) */}
+                        <div className="mb-6 flex flex-col sm:flex-row justify-between items-center gap-4 bg-white p-4 rounded-xl shadow-md no-print border border-slate-200">
+                            <button onClick={() => setView('calendar')} className="text-slate-600 hover:bg-slate-100 px-3 py-1.5 rounded-lg font-medium transition-colors flex items-center gap-2">⬅️ 캘린더로 돌아가기</button>
+                            <div className="flex gap-2 flex-wrap justify-center">
+                                <button onClick={() => { setView('form'); }} className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-lg transition-colors text-sm shadow-sm border border-slate-300">
+                                    ✏️ 수정하기
+                                </button>
+                                <button onClick={() => handleDelete(formData.id)} className="px-4 py-2 bg-red-50 hover:bg-red-100 text-red-600 font-bold rounded-lg transition-colors text-sm shadow-sm border border-red-200">
+                                    🗑️ 삭제
+                                </button>
+                                <button onClick={() => downloadTextReport(formData, `${formData.date}_${formData.title}_보고서.txt`)} className="px-4 py-2 bg-emerald-500 hover:bg-emerald-600 text-white font-bold rounded-lg transition-colors text-sm shadow-sm">
+                                    ⬇️ 텍스트 다운로드
+                                </button>
+                                <button onClick={() => window.print()} className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-lg transition-colors text-sm shadow-sm">
+                                    🖨️ 인쇄 / PDF 저장
+                                </button>
+                            </div>
+                        </div>
+
+                        {/* 실제 인쇄될 A4 용지 영역 */}
+                        <div className="bg-white print-container rounded-xl shadow-xl border border-slate-200 p-8 sm:p-12 min-h-[1050px]">
+                            {/* 헤더 */}
+                            <div className="text-center mb-10 pb-6 border-b-2 print-border-black border-slate-800">
+                                <h1 className="text-3xl font-extrabold print-text-black text-slate-900 mb-4 tracking-tight">{formData.title || '입학설명회 결과 보고서'}</h1>
+                                <div className="inline-block px-4 py-1.5 bg-slate-100 print-bg-gray rounded-full text-slate-700 font-semibold text-sm">
+                                    {formData.date} {formData.startTime && `(${formData.startTime} ~ ${formData.endTime})`}
+                                </div>
+                            </div>
+
+                            <div className="space-y-8">
+                                {/* 기본 정보 표 */}
+                                <section>
+                                    <h2 className="text-lg font-bold text-slate-800 print-text-black mb-3 border-l-4 border-indigo-500 pl-3">기본 정보</h2>
+                                    <table className="w-full border-collapse border border-slate-300 print-border-black text-sm">
+                                        <tbody>
+                                            <tr>
+                                                <th className="border border-slate-300 print-border-black bg-slate-50 print-bg-gray p-2.5 w-1/4 text-left font-bold text-slate-700">장소</th>
+                                                <td className="border border-slate-300 print-border-black p-2.5 w-3/4">{formData.location || '-'}</td>
+                                            </tr>
+                                            <tr>
+                                                <th className="border border-slate-300 print-border-black bg-slate-50 print-bg-gray p-2.5 text-left font-bold text-slate-700">참석 인원</th>
+                                                <td className="border border-slate-300 print-border-black p-2.5">
+                                                    예상: <span className="font-semibold">{formData.expectedAttendees || '0'}</span>명 
+                                                    <span className="mx-3 text-slate-300">|</span> 
+                                                    실제 참석: <span className="font-bold text-indigo-700 print-text-black">{formData.actualAttendees || '0'}</span>명
+                                                </td>
+                                            </tr>
+                                        </tbody>
+                                    </table>
+                                </section>
+
+                                {/* 타임테이블 */}
+                                <section>
+                                    <h2 className="text-lg font-bold text-slate-800 print-text-black mb-3 border-l-4 border-indigo-500 pl-3">상세 일정</h2>
+                                    <table className="w-full border-collapse border border-slate-300 print-border-black text-sm text-center">
+                                        <thead>
+                                            <tr className="bg-slate-50 print-bg-gray">
+                                                <th className="border border-slate-300 print-border-black p-2 font-bold w-1/5">시간</th>
+                                                <th className="border border-slate-300 print-border-black p-2 font-bold w-2/5">내용</th>
+                                                <th className="border border-slate-300 print-border-black p-2 font-bold w-1/5">담당</th>
+                                                <th className="border border-slate-300 print-border-black p-2 font-bold w-1/5">비고</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            {formData.timetable.map((t, i) => (
+                                                <tr key={i}>
+                                                    <td className="border border-slate-300 print-border-black p-2">{t.time || '-'}</td>
+                                                    <td className="border border-slate-300 print-border-black p-2 text-left">{t.content}</td>
+                                                    <td className="border border-slate-300 print-border-black p-2">{t.speaker}</td>
+                                                    <td className="border border-slate-300 print-border-black p-2 text-xs text-slate-600">{t.note}</td>
+                                                </tr>
+                                            ))}
+                                            {formData.timetable.length === 0 && (
+                                                <tr><td colSpan="4" className="border border-slate-300 p-4 text-slate-400">등록된 일정이 없습니다.</td></tr>
+                                            )}
+                                        </tbody>
+                                    </table>
+                                </section>
+
+                                {/* 진행요원 */}
+                                <section>
+                                    <h2 className="text-lg font-bold text-slate-800 print-text-black mb-3 border-l-4 border-indigo-500 pl-3">진행 요원 역할 및 수행 내역</h2>
+                                    <table className="w-full border-collapse border border-slate-300 print-border-black text-sm text-center">
+                                        <thead>
+                                            <tr className="bg-slate-50 print-bg-gray">
+                                                <th className="border border-slate-300 print-border-black p-2 font-bold w-[12%]">이름</th>
+                                                <th className="border border-slate-300 print-border-black p-2 font-bold w-[18%]">연락처</th>
+                                                <th className="border border-slate-300 print-border-black p-2 font-bold w-[18%]">근무시간</th>
+                                                <th className="border border-slate-300 print-border-black p-2 font-bold w-[22%]">역할</th>
+                                                <th className="border border-slate-300 print-border-black p-2 font-bold w-[30%]">수행내역 및 메모</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            {formData.staff.map((s, i) => {
+                                                const mins = calculateMinutes(s.time);
+                                                return (
+                                                    <tr key={i}>
+                                                        <td className="border border-slate-300 print-border-black p-2 font-medium">{s.name}</td>
+                                                        <td className="border border-slate-300 print-border-black p-2 text-xs">{s.contact}</td>
+                                                        <td className="border border-slate-300 print-border-black p-2 text-xs">
+                                                            {s.time}
+                                                            {mins > 0 && <span className="ml-1 text-[10px] bg-slate-100 print-bg-gray px-1 rounded block mt-0.5">({mins}분)</span>}
+                                                        </td>
+                                                        <td className="border border-slate-300 print-border-black p-2">{s.role}</td>
+                                                        <td className="border border-slate-300 print-border-black p-2 text-left text-xs bg-yellow-50/30 print-bg-gray">{s.note}</td>
+                                                    </tr>
+                                                )
+                                            })}
+                                        </tbody>
+                                    </table>
+                                </section>
+
+                                {/* 체크리스트 상태 */}
+                                <section className="break-inside-avoid">
+                                    <h2 className="text-lg font-bold text-slate-800 print-text-black mb-3 border-l-4 border-indigo-500 pl-3">체크리스트 점검 결과</h2>
+                                    <div className="grid grid-cols-3 gap-4 border border-slate-300 print-border-black p-4 bg-slate-50 print-bg-gray">
+                                        {['before', 'during', 'after'].map(phase => (
+                                            <div key={phase} className="bg-white p-3 border border-slate-200 print-border-black h-full">
+                                                <h3 className="font-bold text-sm mb-2 text-center border-b pb-1">
+                                                    {phase === 'before' ? '행사 전' : phase === 'during' ? '행사 당일' : '행사 후'}
+                                                </h3>
+                                                <ul className="text-xs space-y-1.5">
+                                                    {formData.checklist[phase].map(c => (
+                                                        <li key={c.id} className="flex gap-1.5 items-start">
+                                                            <span className="font-bold">{c.checked ? '☑' : '☐'}</span>
+                                                            <span className={c.checked ? 'line-through text-slate-500' : ''}>{c.text || '-'}</span>
+                                                        </li>
+                                                    ))}
+                                                </ul>
+                                            </div>
+                                        ))}
+                                    </div>
+                                </section>
+
+                                {/* 메모 */}
+                                {formData.memo && (
+                                    <section className="break-inside-avoid">
+                                        <h2 className="text-lg font-bold text-slate-800 print-text-black mb-3 border-l-4 border-indigo-500 pl-3">종합 의견 및 향후 개선점</h2>
+                                        <div className="border border-slate-300 print-border-black p-4 text-sm bg-yellow-50/50 min-h-[100px] whitespace-pre-wrap leading-relaxed">
+                                            {formData.memo}
+                                        </div>
+                                    </section>
+                                )}
+                            </div>
+                        </div>
+                    </div>
+                );
+            };
+
+            return (
+                <div className="min-h-screen text-slate-900 pb-12">
+                    {/* 상단 네비게이션 바 */}
+                    <nav className="bg-slate-900 text-white shadow-md p-4 no-print sticky top-0 z-50">
+                        <div className="max-w-6xl mx-auto flex justify-between items-center">
+                            <h1 className="text-xl font-black tracking-tight flex items-center gap-2">
+                                <span className="text-2xl">🎓</span> 입학설명회 관리 시스템
+                            </h1>
+                            <div className="text-sm text-slate-400 font-medium">단일 파일 로컬 저장소 기반</div>
+                        </div>
+                    </nav>
+
+                    {/* 뷰 라우팅 */}
+                    {view === 'calendar' && renderCalendar()}
+                    {view === 'form' && renderForm()}
+                    {view === 'report' && renderReport()}
+                </div>
+            );
+        }
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
